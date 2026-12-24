@@ -1,0 +1,342 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block topbar_title %}
+  {% if current_user.role == 'admin' %}Admin Command Center{% elif current_user.role == 'donor' %}Donor Portal{% else %}Recipient &amp; Hospital Portal{% endif %}
+{% endblock %}
+
+{% block topbar_actions %}
+  {% if current_user.role in ('admin', 'recipient') %}
+    <a href="{{ url_for('requests_page') }}?new=1" class="btn btn-primary btn-sm">+ Emergency Request</a>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Welcome back, {{ current_user.full_name }}</h2>
+    <p id="dashboardSubtitle">Loading live operations summary...</p>
+  </div>
+  <div class="header-actions">
+    <a href="{{ url_for('inventory_page') }}" class="btn btn-secondary btn-sm">Inspect Stock</a>
+    <a href="{{ url_for('notifications_page') }}" class="btn btn-secondary btn-sm">View SNS Alerts</a>
+  </div>
+</div>
+
+<div id="lowStockBanner" class="banner banner-amber hidden"></div>
+
+<!-- KPI Row -->
+<div class="grid-4" id="kpiGrid" style="margin-bottom: 20px;"></div>
+
+<!-- Donor Eligibility Panel (visible for donor role) -->
+<div id="donorHeroPanel" class="card hidden" style="margin-bottom: 20px;"></div>
+
+<!-- Main Asymmetric Content -->
+<div class="grid-asym" style="margin-bottom: 20px;">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>Blood Inventory Overview (8 ABO/Rh Groups)</h3>
+        <p>Live available units &amp; reserve status (low stock threshold: &le; {{ low_stock_threshold }} units)</p>
+      </div>
+      <a href="{{ url_for('inventory_page') }}" class="btn btn-ghost btn-sm">Full Inventory &rarr;</a>
+    </div>
+    <div class="card-body">
+      <div class="stock-grid" id="dashStockGrid"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>Request Pipeline Breakdown</h3>
+        <p>Status &amp; urgency distribution across active operations</p>
+      </div>
+    </div>
+    <div class="card-body" id="pipelineCharts"></div>
+  </div>
+</div>
+
+<!-- Role-Specific Action Table & Recent SNS Alerts -->
+<div class="grid-asym">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 id="actionTableTitle">Priority Emergency Requests</h3>
+        <p id="actionTableSub">Sorted by urgency and required-by date</p>
+      </div>
+      <a href="{{ url_for('requests_page') }}" class="btn btn-ghost btn-sm">All Requests &rarr;</a>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Group</th>
+            <th>Hospital / Component</th>
+            <th>Units</th>
+            <th>Urgency</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="dashRequestsBody">
+          <tr><td colspan="7" class="empty-state">Loading requests...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>Recent SNS Notifications</h3>
+        <p>{{ 'Amazon SNS live topic stream' if app_mode == 'aws' else 'Local simulated SNS audit log' }}</p>
+      </div>
+      <a href="{{ url_for('notifications_page') }}" class="btn btn-ghost btn-sm">View All &rarr;</a>
+    </div>
+    <div id="dashNotifFeed">
+      <div class="empty-state">Loading notifications...</div>
+    </div>
+  </div>
+</div>
+
+<!-- Admin AWS Architecture Diagnostics Panel -->
+{% if current_user.role == 'admin' %}
+<div class="card" style="margin-top: 20px;">
+  <div class="card-header">
+    <div>
+      <h3>AWS Infrastructure &amp; Runtime Status</h3>
+      <p>Live connection diagnostics (zero credentials exposed)</p>
+    </div>
+    <span class="mode-pill {{ app_mode }}"><span class="dot"></span>{{ app_mode | upper }}</span>
+  </div>
+  <div class="card-body" id="awsStatusPanel">Loading status...</div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function kpiCard(label, value, foot, iconClass, iconPath) {
+    return `
+      <div class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">${BB.esc(label)}</span>
+          <span class="kpi-icon ${iconClass}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${iconPath}</svg>
+          </span>
+        </div>
+        <div class="kpi-value">${BB.esc(value)}</div>
+        <div class="kpi-foot">${BB.esc(foot)}</div>
+      </div>`;
+  }
+
+  async function quickPledge(reqId) {
+    try {
+      const res = await BB.api(`/api/requests/${encodeURIComponent(reqId)}/pledge`, { method: "POST" });
+      BB.toast(res.message, "success");
+      loadDashboard();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  async function loadDashboard() {
+    try {
+      const d = await BB.api("/api/dashboard");
+      const k = d.kpis;
+      const role = d.role;
+
+      document.getElementById("dashboardSubtitle").textContent =
+        role === "admin"
+          ? `Managing ${k.total_available_units} available units, ${k.eligible_donors} eligible donors, and ${d.centers_count} partner centers.`
+          : role === "donor"
+          ? "Check your donation eligibility and respond to urgent compatible blood requests."
+          : "Track your emergency blood requests and check real-time compatible stock.";
+
+      // Low stock alert banner
+      const lowBanner = document.getElementById("lowStockBanner");
+      if (d.low_stock_groups && d.low_stock_groups.length && role !== "donor") {
+        const names = d.low_stock_groups.map(g => `${g.blood_group} (${g.available_units})`).join(", ");
+        lowBanner.innerHTML = `<strong>Low Stock Alert:</strong> ${BB.esc(names)} at or below safety threshold. Coordinate donor outreach or inventory replenishment.`;
+        lowBanner.classList.remove("hidden");
+      } else {
+        lowBanner.classList.add("hidden");
+      }
+
+      // KPIs
+      const kpiGrid = document.getElementById("kpiGrid");
+      if (role === "recipient" && d.my_kpis) {
+        kpiGrid.innerHTML =
+          kpiCard("My Active Requests", d.my_kpis.active, "Pending, matching or approved", "red", `<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>`) +
+          kpiCard("Dispatched / Fulfilled", d.my_kpis.dispatched + d.my_kpis.fulfilled, `${d.my_kpis.total} total submitted`, "teal", `<polyline points="20 6 9 17 4 12"/>`) +
+          kpiCard("Regional Units Ready", k.total_available_units, `${k.total_reserved_units} currently reserved`, "blue", `<rect x="3" y="4" width="18" height="16" rx="2"/>`) +
+          kpiCard("Eligible Donors", k.eligible_donors, "Across all 8 blood groups", "amber", `<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>`);
+      } else {
+        kpiGrid.innerHTML =
+          kpiCard("Available Blood Units", k.total_available_units, `${k.total_reserved_units} reserved • ${k.expiring_soon_units} exp. soon`, "teal", `<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>`) +
+          kpiCard("Critical Requests", k.critical_requests, `${k.open_requests} total open requests`, "red", `<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>`) +
+          kpiCard("Eligible Donors", k.eligible_donors, `${k.total_donors} total registered donors`, "blue", `<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>`) +
+          kpiCard("Fulfilled & Dispatched", k.fulfilled_requests, `${k.low_stock_count} low-stock blood groups`, "amber", `<polyline points="20 6 9 17 4 12"/>`);
+      }
+
+      // Donor hero card
+      const donorPanel = document.getElementById("donorHeroPanel");
+      if (role === "donor" && d.donor_profile) {
+        const dp = d.donor_profile;
+        donorPanel.classList.remove("hidden");
+        const eligText = dp.is_eligible_by_date
+          ? `<span class="badge badge-teal">Eligible to Donate Today</span>`
+          : `<span class="badge badge-amber">Cooldown: ${dp.days_until_eligible} day(s) left</span>`;
+        donorPanel.innerHTML = `
+          <div class="card-body" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <div style="width:58px;height:58px;border-radius:14px;background:var(--brand-soft);border:1px solid var(--brand-border);color:var(--brand);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;">
+                ${BB.esc(dp.blood_group)}
+              </div>
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:17px;">${BB.esc(dp.full_name)}</strong>
+                  ${eligText}
+                </div>
+                <div style="color:var(--text-secondary);font-size:13px;margin-top:4px;">
+                  Lifetime donations: <strong>${dp.total_donations}</strong> &bull;
+                  Last donation: <strong>${BB.formatDate(dp.last_donation_date)}</strong> &bull;
+                  Can donate RBC to: <strong>${BB.esc((d.compatible_recipient_groups || []).join(", "))}</strong>
+                </div>
+              </div>
+            </div>
+            <a href="/donors" class="btn btn-secondary btn-sm">Manage Profile &amp; Availability</a>
+          </div>`;
+      }
+
+      BB.renderStockMatrix("dashStockGrid", d.stock_matrix);
+
+      // Pipeline Charts
+      const statusEntries = [
+        ["Pending", d.status_counts.pending || 0, "#D97706"],
+        ["Matching", d.status_counts.matching || 0, "#2563EB"],
+        ["Approved", d.status_counts.approved || 0, "#0284C7"],
+        ["Dispatched", d.status_counts.dispatched || 0, "#0F766E"],
+        ["Fulfilled", d.status_counts.fulfilled || 0, "#059669"],
+        ["Rejected", d.status_counts.rejected || 0, "#B91C1C"],
+      ];
+      const maxS = Math.max(1, ...statusEntries.map(e => e[1]));
+      const urg = d.urgency_counts || {};
+      document.getElementById("pipelineCharts").innerHTML = `
+        <div style="margin-bottom:18px;">
+          ${statusEntries.map(([label, val, color]) => `
+            <div class="chart-row">
+              <span style="color:var(--text-secondary);font-weight:500;">${label}</span>
+              <div class="chart-track"><div class="chart-fill" style="width:${Math.round((val / maxS) * 100)}%;background:${color};"></div></div>
+              <strong class="tabular" style="text-align:right;">${val}</strong>
+            </div>`).join("")}
+        </div>
+        <div style="padding-top:14px;border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center;">
+          <div style="background:var(--brand-soft);border-radius:8px;padding:10px;">
+            <strong class="tabular" style="font-size:20px;color:var(--brand);display:block;">${urg.critical || 0}</strong>
+            <small style="color:var(--brand);font-weight:600;">Critical Open</small>
+          </div>
+          <div style="background:var(--amber-soft);border-radius:8px;padding:10px;">
+            <strong class="tabular" style="font-size:20px;color:var(--amber);display:block;">${urg.urgent || 0}</strong>
+            <small style="color:var(--amber);font-weight:600;">Urgent Open</small>
+          </div>
+          <div style="background:var(--slate-soft);border-radius:8px;padding:10px;">
+            <strong class="tabular" style="font-size:20px;color:var(--text-secondary);display:block;">${urg.standard || 0}</strong>
+            <small style="color:var(--text-muted);font-weight:600;">Standard</small>
+          </div>
+        </div>`;
+
+      // Role-specific requests table
+      const reqList = role === "admin"
+        ? d.priority_requests || []
+        : role === "donor"
+        ? d.matching_requests || []
+        : d.my_requests || [];
+
+      document.getElementById("actionTableTitle").textContent =
+        role === "donor" ? "Compatible Urgent Requests" : role === "recipient" ? "My Blood Requests" : "Priority Emergency Requests";
+      document.getElementById("actionTableSub").textContent =
+        role === "donor" ? "Matched safely to your blood group" : "Sorted by urgency and required-by date";
+
+      const reqBody = document.getElementById("dashRequestsBody");
+      if (!reqList.length) {
+        reqBody.innerHTML = `<tr><td colspan="7" class="empty-state"><strong>No matching requests right now</strong>Check back or open the Requests page.</td></tr>`;
+      } else {
+        reqBody.innerHTML = reqList.map(r => {
+          let actHtml = `<a href="/requests" class="btn btn-secondary btn-sm">Open</a>`;
+          if (role === "donor") {
+            const already = d.donor_profile && (r.pledged_donor_ids || []).includes(d.donor_profile.donor_id);
+            actHtml = already
+              ? `<span class="badge badge-teal">Pledged</span>`
+              : `<button type="button" class="btn btn-primary btn-sm" onclick="quickPledge('${BB.esc(r.request_id)}')">Pledge</button>`;
+          }
+          return `
+            <tr>
+              <td><span class="mono-id">${BB.esc(r.request_id)}</span></td>
+              <td>${BB.bloodChip(r.blood_group)}</td>
+              <td><strong>${BB.esc(r.hospital_name)}</strong><br><small style="color:var(--text-muted);">${BB.esc(r.component)}</small></td>
+              <td class="tabular">${r.units_needed}</td>
+              <td>${BB.urgencyBadge(r.urgency)}</td>
+              <td>${BB.statusBadge(r.status)}</td>
+              <td>${actHtml}</td>
+            </tr>`;
+        }).join("");
+      }
+
+      // Recent Notifications
+      const nFeed = document.getElementById("dashNotifFeed");
+      const notifs = d.recent_notifications || [];
+      if (!notifs.length) {
+        nFeed.innerHTML = `<div class="empty-state">No recent notifications.</div>`;
+      } else {
+        nFeed.innerHTML = notifs.map(n => `
+          <div class="notif-item">
+            <div class="notif-content">
+              <p class="notif-title">${BB.esc(n.subject)}</p>
+              <p class="notif-msg">${BB.esc(n.message)}</p>
+              <div class="notif-meta">
+                ${BB.statusBadge(n.delivery_status)}
+                <span>${BB.formatDateTime(n.created_at)}</span>
+              </div>
+            </div>
+          </div>`).join("");
+      }
+
+      // Admin AWS Diagnostics
+      if (role === "admin") {
+        const st = await BB.api("/api/status");
+        const tableBadges = Object.entries(st.tables)
+          .map(([k, v]) => `<span class="badge badge-slate">${BB.esc(v)}</span>`)
+          .join(" ");
+        document.getElementById("awsStatusPanel").innerHTML = `
+          <div class="grid-3">
+            <div>
+              <div class="kpi-label">Persistence Backend</div>
+              <div style="font-weight:700;margin-top:4px;">${st.mode === 'aws' ? 'Amazon DynamoDB' : 'Local JSON (instance/demo_data.json)'}</div>
+              <small style="color:var(--text-muted);">${BB.esc(st.reason)}</small>
+            </div>
+            <div>
+              <div class="kpi-label">IAM &amp; Region</div>
+              <div style="font-weight:700;margin-top:4px;">${BB.esc(st.aws_region)}</div>
+              <small style="color:var(--text-muted);">${BB.esc(st.auth_method)}</small>
+            </div>
+            <div>
+              <div class="kpi-label">Amazon SNS Notifications</div>
+              <div style="font-weight:700;margin-top:4px;">${st.sns_configured ? 'Connected (Live SNS Topic)' : 'Simulated Locally'}</div>
+              <small style="color:var(--text-muted);">Topic ARN configured: ${st.sns_topic_arn_set ? 'Yes' : 'No (set SNS_TOPIC_ARN on EC2)'}</small>
+            </div>
+          </div>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <span style="font-size:12px;font-weight:600;color:var(--text-secondary);margin-right:4px;">DynamoDB Tables:</span>
+            ${tableBadges}
+          </div>`;
+      }
+    } catch (err) {
+      BB.toast("Failed to load dashboard: " + err.message, "error");
+    }
+  }
+
+  loadDashboard();
+</script>
+{% endblock %}

@@ -1,0 +1,401 @@
+{% extends "base.html" %}
+{% block title %}Emergency Requests{% endblock %}
+{% block topbar_title %}Emergency Blood Requests{% endblock %}
+
+{% block topbar_actions %}
+  {% if current_user.role in ('admin', 'recipient') %}
+    <button type="button" class="btn btn-primary btn-sm" onclick="openRequestModal()">+ New Blood Request</button>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>
+      {% if current_user.role == 'donor' %}Urgent Appeals Matching Your Blood Group{% elif current_user.role == 'recipient' %}My Hospital Blood Requests{% else %}Emergency Request Triage &amp; Dispatch{% endif %}
+    </h2>
+    <p>Automated ABO/Rh compatibility matching, FEFO unit reservation, donor pledges, and instant SNS notifications.</p>
+  </div>
+</div>
+
+<!-- Status Quick Tabs -->
+<div class="pill-tabs" id="statusTabs">
+  <button type="button" class="pill-tab active" data-st="" onclick="setStatusTab(this, '')">All</button>
+  <button type="button" class="pill-tab" data-st="pending" onclick="setStatusTab(this, 'pending')">Pending</button>
+  <button type="button" class="pill-tab" data-st="matching" onclick="setStatusTab(this, 'matching')">Matching</button>
+  <button type="button" class="pill-tab" data-st="approved" onclick="setStatusTab(this, 'approved')">Approved</button>
+  <button type="button" class="pill-tab" data-st="dispatched" onclick="setStatusTab(this, 'dispatched')">Dispatched</button>
+  <button type="button" class="pill-tab" data-st="fulfilled" onclick="setStatusTab(this, 'fulfilled')">Fulfilled</button>
+</div>
+
+<div class="filter-bar">
+  <input type="search" id="rqSearch" class="form-control search-input" placeholder="Search request ID, hospital, patient, reason..." oninput="debounceReq()" />
+  <select id="rqUrgency" class="form-control" onchange="loadRequests()">
+    <option value="">All Urgencies</option>
+    <option value="critical">Critical</option>
+    <option value="urgent">Urgent</option>
+    <option value="standard">Standard</option>
+  </select>
+  <select id="rqGroup" class="form-control" onchange="loadRequests()">
+    <option value="">All Blood Groups</option>
+    {% for bg in blood_groups %}<option value="{{ bg }}">{{ bg }}</option>{% endfor %}
+  </select>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h3>Blood Requests Queue</h3>
+      <p id="rqCountLabel">Loading requests...</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Request ID</th>
+          <th>Group / Component</th>
+          <th>Patient &amp; Hospital</th>
+          <th>Units</th>
+          <th>Urgency</th>
+          <th>Required By</th>
+          <th>Status &amp; Pledges</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="rqTableBody">
+        <tr><td colspan="8" class="empty-state">Loading emergency requests...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Create Emergency Request Modal -->
+<div class="modal-backdrop" id="reqModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Submit Emergency Blood Request</h3>
+      <button type="button" class="modal-close" onclick="BB.closeModal('reqModal')">&times;</button>
+    </div>
+    <form id="reqForm">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="rfPatient">Patient Name / Code *</label>
+            <input type="text" id="rfPatient" class="form-control" required placeholder="J. Doe / Trauma Bay 2" />
+          </div>
+          <div class="form-group">
+            <label for="rfHospital">Hospital Name *</label>
+            <input type="text" id="rfHospital" class="form-control" required value="{{ current_user.organization if current_user.role == 'recipient' else '' }}" placeholder="Mercy General Hospital" />
+          </div>
+          <div class="form-group">
+            <label for="rfBg">Blood Group Required *</label>
+            <select id="rfBg" class="form-control" required>
+              {% for bg in blood_groups %}<option value="{{ bg }}">{{ bg }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="rfComp">Component *</label>
+            <select id="rfComp" class="form-control" required>
+              {% for c in components %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="rfUnits">Units Needed *</label>
+            <input type="number" id="rfUnits" class="form-control" min="1" max="20" value="2" required />
+          </div>
+          <div class="form-group">
+            <label for="rfUrgency">Urgency Level *</label>
+            <select id="rfUrgency" class="form-control" required>
+              <option value="critical">Critical (Immediate)</option>
+              <option value="urgent" selected>Urgent (Within 24h)</option>
+              <option value="standard">Standard (Scheduled)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="rfCity">City *</label>
+            <input type="text" id="rfCity" class="form-control" value="{{ current_user.city or 'Boston' }}" required />
+          </div>
+          <div class="form-group">
+            <label for="rfPhone">Emergency Contact Phone *</label>
+            <input type="text" id="rfPhone" class="form-control" value="{{ current_user.phone or '' }}" required placeholder="+1-555-0198" />
+          </div>
+          <div class="form-group full">
+            <label for="rfDate">Required By Date *</label>
+            <input type="date" id="rfDate" class="form-control" required />
+          </div>
+          <div class="form-group full">
+            <label for="rfReason">Clinical Reason / Notes</label>
+            <textarea id="rfReason" class="form-control" placeholder="Surgical standby, acute anemia, trauma OR..."></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="BB.closeModal('reqModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Submit &amp; Send SNS Alert</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Admin Compatibility Matcher & Workflow Action Modal -->
+<div class="modal-backdrop" id="matchModal">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <h3 id="matchModalTitle">Match Compatible Blood Units</h3>
+      <button type="button" class="modal-close" onclick="BB.closeModal('matchModal')">&times;</button>
+    </div>
+    <div class="modal-body" id="matchModalBody">Loading compatibility matches...</div>
+    <div class="modal-footer" id="matchModalFooter">
+      <button type="button" class="btn btn-secondary" onclick="BB.closeModal('matchModal')">Close</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const ROLE = window.BB_USER ? window.BB_USER.role : "";
+  let currentStatus = "";
+  let cachedRequests = [];
+  let rqTimer = null;
+
+  function debounceReq() {
+    clearTimeout(rqTimer);
+    rqTimer = setTimeout(loadRequests, 220);
+  }
+
+  function setStatusTab(btn, st) {
+    currentStatus = st;
+    document.querySelectorAll("#statusTabs .pill-tab").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    loadRequests();
+  }
+
+  function stepperHtml(status) {
+    const order = ["pending", "matching", "approved", "dispatched", "fulfilled"];
+    const idx = order.indexOf(status);
+    if (idx === -1) return "";
+    return `<div class="stepper" title="Progress: ${BB.esc(status)}">${order.map((s, i) =>
+      `<span class="step-dot ${i < idx ? 'done' : i === idx ? 'active' : ''}"></span>`
+    ).join("")}</div>`;
+  }
+
+  async function loadRequests() {
+    const params = new URLSearchParams();
+    const q = document.getElementById("rqSearch").value.trim();
+    const urg = document.getElementById("rqUrgency").value;
+    const bg = document.getElementById("rqGroup").value;
+    if (q) params.set("q", q);
+    if (urg) params.set("urgency", urg);
+    if (bg) params.set("blood_group", bg);
+    if (currentStatus) params.set("status", currentStatus);
+
+    try {
+      const data = await BB.api(`/api/requests?${params.toString()}`);
+      cachedRequests = data.items || [];
+      document.getElementById("rqCountLabel").textContent = `${data.count} blood request(s)`;
+      const tbody = document.getElementById("rqTableBody");
+      if (!cachedRequests.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state"><strong>No requests found</strong>Adjust filters or submit a new blood request.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = cachedRequests.map(r => {
+        const pledges = (r.pledged_donor_ids || []).length;
+        let actions = "";
+        if (ROLE === "admin") {
+          if (["pending", "matching"].includes(r.status)) {
+            actions = `<button type="button" class="btn btn-primary btn-sm" onclick="openMatchModal('${BB.esc(r.request_id)}')">Match &amp; Approve</button>`;
+          } else if (r.status === "approved") {
+            actions = `<button type="button" class="btn btn-teal btn-sm" onclick="runAction('${BB.esc(r.request_id)}','dispatch')">Dispatch</button>
+                       <button type="button" class="btn btn-danger-outline btn-sm" onclick="runAction('${BB.esc(r.request_id)}','reject')">Reject</button>`;
+          } else if (r.status === "dispatched") {
+            actions = `<button type="button" class="btn btn-teal btn-sm" onclick="runAction('${BB.esc(r.request_id)}','fulfill')">Mark Fulfilled</button>`;
+          } else {
+            actions = `<button type="button" class="btn btn-secondary btn-sm" onclick="openMatchModal('${BB.esc(r.request_id)}')">Details</button>`;
+          }
+        } else if (ROLE === "donor") {
+          actions = r.user_has_pledged
+            ? `<span class="badge badge-teal">You Pledged</span>`
+            : `<button type="button" class="btn btn-primary btn-sm" onclick="pledgeRequest('${BB.esc(r.request_id)}')">Pledge to Donate</button>`;
+        } else {
+          if (["pending", "matching", "approved"].includes(r.status)) {
+            actions = `<button type="button" class="btn btn-danger-outline btn-sm" onclick="runAction('${BB.esc(r.request_id)}','cancel')">Cancel</button>`;
+          } else {
+            actions = `<span style="color:var(--text-muted);font-size:12px;">Closed</span>`;
+          }
+        }
+
+        return `
+          <tr>
+            <td><span class="mono-id">${BB.esc(r.request_id)}</span></td>
+            <td>${BB.bloodChip(r.blood_group)}<br><small style="color:var(--text-muted);">${BB.esc(r.component)}</small></td>
+            <td>
+              <strong>${BB.esc(r.hospital_name)}</strong>
+              <br><small style="color:var(--text-muted);">Patient: ${BB.esc(r.patient_name)} &bull; ${BB.esc(r.city)}</small>
+              ${r.admin_notes ? `<br><small style="color:var(--teal);">${BB.esc(r.admin_notes)}</small>` : ""}
+            </td>
+            <td class="tabular"><strong>${r.units_fulfilled || 0}/${r.units_needed}</strong> u</td>
+            <td>${BB.urgencyBadge(r.urgency)}</td>
+            <td>${BB.formatDate(r.required_by)}</td>
+            <td style="min-width:130px;">
+              ${BB.statusBadge(r.status)}
+              ${pledges > 0 ? `<span class="badge badge-blue" style="margin-left:4px;">${pledges} pledge</span>` : ""}
+              ${stepperHtml(r.status)}
+            </td>
+            <td><div class="row-actions">${actions}</div></td>
+          </tr>`;
+      }).join("");
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  function openRequestModal() {
+    document.getElementById("rfDate").value = new Date().toISOString().slice(0, 10);
+    BB.openModal("reqModal");
+  }
+
+  async function pledgeRequest(reqId) {
+    try {
+      const res = await BB.api(`/api/requests/${encodeURIComponent(reqId)}/pledge`, { method: "POST" });
+      BB.toast(res.message, "success");
+      loadRequests();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  async function runAction(reqId, action, unitIds = null, reason = "") {
+    let adminNotes = reason;
+    if (action === "reject" || action === "cancel") {
+      const promptText = prompt(`Optional reason to ${action} request ${reqId}:`, "");
+      if (promptText === null) return;
+      adminNotes = promptText;
+    }
+    try {
+      const body = { action, admin_notes: adminNotes };
+      if (unitIds && unitIds.length) body.unit_ids = unitIds;
+      const res = await BB.api(`/api/requests/${encodeURIComponent(reqId)}/action`, {
+        method: "POST",
+        body,
+      });
+      BB.toast(res.message, "success");
+      BB.closeModal("matchModal");
+      loadRequests();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  async function openMatchModal(reqId) {
+    const req = cachedRequests.find(r => r.request_id === reqId);
+    if (!req) return;
+    document.getElementById("matchModalTitle").textContent = `Match & Process — ${reqId} (${req.blood_group} ${req.component})`;
+    document.getElementById("matchModalBody").innerHTML = `<div class="empty-state">Running ABO/Rh compatibility matcher...</div>`;
+    BB.openModal("matchModal");
+
+    try {
+      const m = await BB.api(`/api/requests/${encodeURIComponent(reqId)}/matches`);
+      const unitsHtml = m.inventory_matches.length
+        ? m.inventory_matches.map(u => `
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;cursor:pointer;">
+              <span style="display:flex;align-items:center;gap:10px;">
+                <input type="checkbox" class="match-unit-chk" value="${BB.esc(u.unit_id)}" ${u.match_type === 'exact' ? 'checked' : ''} />
+                <span>
+                  <strong>${BB.esc(u.unit_id)}</strong> &bull; ${BB.bloodChip(u.blood_group)} ${BB.esc(u.component)}
+                  <br><small style="color:var(--text-muted);">${BB.esc(u.center_name)} &bull; Exp: ${BB.formatDate(u.expiry_date)}</small>
+                </span>
+              </span>
+              <span style="text-align:right;">
+                <strong class="tabular">${u.quantity} unit(s)</strong><br>
+                <span class="badge ${u.match_type === 'exact' ? 'badge-teal' : 'badge-blue'}">${BB.esc(u.match_type)}</span>
+              </span>
+            </label>`).join("")
+        : `<div class="banner banner-amber">No compatible available inventory lots found right now. You can mobilize eligible donors below.</div>`;
+
+      const donorsHtml = m.donor_matches.length
+        ? m.donor_matches.map(d => `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px;">
+              <div>
+                <strong>${BB.esc(d.full_name)}</strong> (${BB.esc(d.blood_group)}, ${BB.esc(d.city)})
+                ${d.has_pledged ? `<span class="badge badge-teal" style="margin-left:4px;">Pledged</span>` : ""}
+                <br><small style="color:var(--text-muted);">${BB.esc(d.phone)} &bull; ${d.total_donations} donations</small>
+              </div>
+              <span class="badge ${d.match_type === 'exact' ? 'badge-teal' : 'badge-slate'}">${BB.esc(d.match_type)}</span>
+            </div>`).join("")
+        : `<p style="color:var(--text-muted);font-size:13px;">No eligible donors currently match this blood group.</p>`;
+
+      document.getElementById("matchModalBody").innerHTML = `
+        <div class="banner banner-blue">
+          <div>
+            <strong>${BB.esc(req.hospital_name)}</strong> requests <strong>${req.units_needed} unit(s) of ${BB.esc(req.blood_group)} ${BB.esc(req.component)}</strong>.
+            Compatible groups: <strong>${BB.esc(m.compatible_groups.join(", "))}</strong>.
+            (${m.total_matching_units} total matching unit(s) in vault, sorted FEFO.)
+          </div>
+        </div>
+        <h4 style="margin:12px 0 8px;">1. Select Inventory Lots to Reserve / Dispatch</h4>
+        ${unitsHtml}
+        <h4 style="margin:18px 0 8px;">2. Compatible Eligible Donors (${m.donor_matches.length})</h4>
+        <div>${donorsHtml}</div>
+      `;
+
+      const isOpen = ["pending", "matching"].includes(req.status);
+      document.getElementById("matchModalFooter").innerHTML = `
+        <button type="button" class="btn btn-secondary" onclick="BB.closeModal('matchModal')">Close</button>
+        ${isOpen ? `
+          <button type="button" class="btn btn-danger-outline" onclick="runAction('${BB.esc(reqId)}','reject')">Reject</button>
+          <button type="button" class="btn btn-primary" onclick="approveSelected('${BB.esc(reqId)}')">Approve &amp; Reserve</button>
+          <button type="button" class="btn btn-teal" onclick="dispatchSelected('${BB.esc(reqId)}')">Dispatch Now</button>
+        ` : ""}`;
+    } catch (err) {
+      document.getElementById("matchModalBody").innerHTML = `<div class="banner banner-red">${BB.esc(err.message)}</div>`;
+    }
+  }
+
+  function selectedMatchUnits() {
+    return Array.from(document.querySelectorAll(".match-unit-chk:checked")).map(el => el.value);
+  }
+
+  function approveSelected(reqId) {
+    runAction(reqId, "approve", selectedMatchUnits());
+  }
+
+  function dispatchSelected(reqId) {
+    runAction(reqId, "dispatch", selectedMatchUnits());
+  }
+
+  document.getElementById("reqForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const res = await BB.api("/api/requests", {
+        method: "POST",
+        body: {
+          patient_name: document.getElementById("rfPatient").value,
+          hospital_name: document.getElementById("rfHospital").value,
+          blood_group: document.getElementById("rfBg").value,
+          component: document.getElementById("rfComp").value,
+          units_needed: parseInt(document.getElementById("rfUnits").value, 10),
+          urgency: document.getElementById("rfUrgency").value,
+          city: document.getElementById("rfCity").value,
+          contact_phone: document.getElementById("rfPhone").value,
+          required_by: document.getElementById("rfDate").value,
+          medical_reason: document.getElementById("rfReason").value,
+        },
+      });
+      BB.toast(res.message, "success");
+      BB.closeModal("reqModal");
+      document.getElementById("reqForm").reset();
+      loadRequests();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  });
+
+  loadRequests();
+  if (new URLSearchParams(window.location.search).get("new") === "1" && ["admin", "recipient"].includes(ROLE)) {
+    openRequestModal();
+  }
+</script>
+{% endblock %}

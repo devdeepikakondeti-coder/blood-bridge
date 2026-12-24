@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}Partner Centers{% endblock %}
+{% block topbar_title %}Partner Blood Banks &amp; Hospitals{% endblock %}
+
+{% block topbar_actions %}
+  {% if current_user.role == 'admin' %}
+    <button type="button" class="btn btn-primary btn-sm" onclick="openCenterModal()">+ Add Center</button>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Connected Blood Banks &amp; Hospitals</h2>
+    <p>Emergency transfusion hubs, storage capacities, and live available unit counts.</p>
+  </div>
+</div>
+
+<div class="grid-2" id="centersGrid">
+  <div class="empty-state" style="grid-column:1 / -1;">Loading partner centers...</div>
+</div>
+
+{% if current_user.role == 'admin' %}
+<div class="modal-backdrop" id="centerModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="centerModalTitle">Add Partner Center</h3>
+      <button type="button" class="modal-close" onclick="BB.closeModal('centerModal')">&times;</button>
+    </div>
+    <form id="centerForm">
+      <div class="modal-body">
+        <input type="hidden" id="cfEditId" />
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="cfName">Facility Name *</label>
+            <input type="text" id="cfName" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label for="cfType">Facility Type</label>
+            <select id="cfType" class="form-control">
+              <option>Regional Blood Bank</option>
+              <option>Hospital Transfusion Center</option>
+              <option>Collection &amp; Apheresis Center</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="cfCity">City *</label>
+            <input type="text" id="cfCity" class="form-control" required />
+          </div>
+          <div class="form-group full">
+            <label for="cfAddress">Street Address</label>
+            <input type="text" id="cfAddress" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label for="cfPhone">Main Phone</label>
+            <input type="text" id="cfPhone" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label for="cfHotline">Emergency Hotline</label>
+            <input type="text" id="cfHotline" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label for="cfHours">Operating Hours</label>
+            <input type="text" id="cfHours" class="form-control" value="24/7 Emergency Operations" />
+          </div>
+          <div class="form-group">
+            <label for="cfCapacity">Storage Capacity (Units)</label>
+            <input type="number" id="cfCapacity" class="form-control" min="20" value="250" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="BB.closeModal('centerModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Center</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const IS_ADMIN = window.BB_USER && window.BB_USER.role === "admin";
+  let cachedCenters = [];
+
+  async function loadCenters() {
+    try {
+      const data = await BB.api("/api/centers");
+      cachedCenters = data.items || [];
+      const grid = document.getElementById("centersGrid");
+      if (!cachedCenters.length) {
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1 / -1;"><strong>No partner centers registered</strong></div>`;
+        return;
+      }
+      grid.innerHTML = cachedCenters.map(c => `
+        <div class="card">
+          <div class="card-body">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+              <div>
+                <h3 style="margin:0 0 4px;font-size:17px;">${BB.esc(c.name)}</h3>
+                <span class="badge badge-slate">${BB.esc(c.type)}</span>
+                <span class="badge badge-teal" style="margin-left:4px;">${BB.esc(c.city)}</span>
+              </div>
+              <div style="text-align:right;">
+                <strong class="tabular" style="font-size:22px;color:var(--brand);display:block;line-height:1;">${c.available_units}</strong>
+                <small style="color:var(--text-muted);">units ready</small>
+              </div>
+            </div>
+            <p style="margin:12px 0 8px;color:var(--text-secondary);font-size:13.5px;">${BB.esc(c.address || "Address on file")}</p>
+            <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:12.5px;color:var(--text-secondary);padding:10px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);">
+              <span>Hotline: <strong>${BB.esc(c.emergency_hotline || c.phone || "—")}</strong></span>
+              <span>Hours: <strong>${BB.esc(c.hours || "—")}</strong></span>
+              <span>Capacity: <strong>${c.capacity_units || 0} units</strong></span>
+            </div>
+            ${IS_ADMIN ? `
+              <div style="margin-top:12px;display:flex;justify-content:flex-end;gap:8px;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="editCenter('${BB.esc(c.center_id)}')">Edit</button>
+                <button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteCenter('${BB.esc(c.center_id)}')">Delete</button>
+              </div>` : ""}
+          </div>
+        </div>`).join("");
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  function openCenterModal() {
+    document.getElementById("centerModalTitle").textContent = "Add Partner Center";
+    document.getElementById("cfEditId").value = "";
+    document.getElementById("centerForm").reset();
+    document.getElementById("cfHours").value = "24/7 Emergency Operations";
+    document.getElementById("cfCapacity").value = 250;
+    BB.openModal("centerModal");
+  }
+
+  function editCenter(id) {
+    const c = cachedCenters.find(x => x.center_id === id);
+    if (!c) return;
+    document.getElementById("centerModalTitle").textContent = `Edit ${c.name}`;
+    document.getElementById("cfEditId").value = id;
+    document.getElementById("cfName").value = c.name;
+    document.getElementById("cfType").value = c.type;
+    document.getElementById("cfCity").value = c.city;
+    document.getElementById("cfAddress").value = c.address || "";
+    document.getElementById("cfPhone").value = c.phone || "";
+    document.getElementById("cfHotline").value = c.emergency_hotline || "";
+    document.getElementById("cfHours").value = c.hours || "";
+    document.getElementById("cfCapacity").value = c.capacity_units || 250;
+    BB.openModal("centerModal");
+  }
+
+  async function deleteCenter(id) {
+    if (!confirm("Delete this partner center?")) return;
+    try {
+      const res = await BB.api(`/api/centers/${encodeURIComponent(id)}`, { method: "DELETE" });
+      BB.toast(res.message, "success");
+      loadCenters();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  const cf = document.getElementById("centerForm");
+  if (cf) {
+    cf.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("cfEditId").value;
+      const payload = {
+        name: document.getElementById("cfName").value,
+        type: document.getElementById("cfType").value,
+        city: document.getElementById("cfCity").value,
+        address: document.getElementById("cfAddress").value,
+        phone: document.getElementById("cfPhone").value,
+        emergency_hotline: document.getElementById("cfHotline").value,
+        hours: document.getElementById("cfHours").value,
+        capacity_units: parseInt(document.getElementById("cfCapacity").value, 10),
+      };
+      try {
+        const res = id
+          ? await BB.api(`/api/centers/${encodeURIComponent(id)}`, { method: "PUT", body: payload })
+          : await BB.api("/api/centers", { method: "POST", body: payload });
+        BB.toast(res.message, "success");
+        BB.closeModal("centerModal");
+        loadCenters();
+      } catch (err) {
+        BB.toast(err.message, "error");
+      }
+    });
+  }
+
+  loadCenters();
+</script>
+{% endblock %}

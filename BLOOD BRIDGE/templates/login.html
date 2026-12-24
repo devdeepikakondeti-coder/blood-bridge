@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — BloodBridge</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/logo.svg') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="auth-page">
+    <aside class="auth-side">
+      <div>
+        <a href="{{ url_for('index_page') }}" class="brand" style="color:#FFFFFF;">
+          <img src="{{ url_for('static', filename='images/logo.svg') }}" alt="BloodBridge" />
+          <span>BloodBridge</span>
+        </a>
+        <div class="auth-side-content">
+          <h1>Centralized Blood Operations, Ready for Emergencies.</h1>
+          <p>
+            Coordinate donors, manage real-time blood inventory with FEFO expiry alerts,
+            and fulfill hospital requests with automated compatibility matching and SNS notifications.
+          </p>
+          <ul class="auth-feature-list">
+            <li>&#10003; ABO/Rh compatibility matching engine across all 8 blood groups</li>
+            <li>&#10003; Amazon DynamoDB persistence + resilient Local Demo mode</li>
+            <li>&#10003; Amazon SNS alerts for critical requests, pledges &amp; low stock</li>
+            <li>&#10003; Least-privilege IAM Role authentication on Amazon EC2</li>
+          </ul>
+        </div>
+      </div>
+      <div style="font-size: 12.5px; color: rgba(255,255,255,0.8); position:relative; z-index:2;">
+        Runtime Mode: <strong>{{ 'AWS DynamoDB + SNS' if app_mode == 'aws' else 'Local Demo Mode (instance/demo_data.json)' }}</strong>
+      </div>
+    </aside>
+
+    <main class="auth-main">
+      <div class="auth-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;">
+          <a href="{{ url_for('index_page') }}" style="font-size:13px;color:var(--text-muted);">&larr; Back to Home</a>
+          <span class="mode-pill {{ app_mode }}"><span class="dot"></span>{{ app_mode | upper }}</span>
+        </div>
+
+        {% if error_banner %}
+        <div class="banner banner-red">{{ error_banner }}</div>
+        {% endif %}
+
+        <div class="tabs">
+          <button type="button" class="tab-btn" id="tabLoginBtn" onclick="switchAuthTab('login')">Sign In</button>
+          <button type="button" class="tab-btn" id="tabRegisterBtn" onclick="switchAuthTab('register')">Create Account</button>
+        </div>
+
+        <!-- Login Form -->
+        <form id="loginForm">
+          <div class="form-group" style="margin-bottom:14px;">
+            <label for="loginEmail">Email Address</label>
+            <input type="email" id="loginEmail" class="form-control" required placeholder="you@hospital.org" autocomplete="email" />
+          </div>
+          <div class="form-group" style="margin-bottom:18px;">
+            <label for="loginPassword">Password</label>
+            <input type="password" id="loginPassword" class="form-control" required placeholder="Enter your password" autocomplete="current-password" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-block btn-lg" id="loginSubmitBtn">Sign In to BloodBridge</button>
+        </form>
+
+        <!-- Register Form -->
+        <form id="registerForm" class="hidden">
+          <div class="form-grid" style="margin-bottom:14px;">
+            <div class="form-group full">
+              <label for="regRole">I am registering as</label>
+              <select id="regRole" class="form-control" onchange="toggleDonorFields()">
+                <option value="donor">Blood Donor</option>
+                <option value="recipient">Recipient / Hospital Coordinator</option>
+              </select>
+            </div>
+            <div class="form-group full">
+              <label for="regName">Full Name</label>
+              <input type="text" id="regName" class="form-control" required placeholder="Jordan Ellis" />
+            </div>
+            <div class="form-group full">
+              <label for="regEmail">Email Address</label>
+              <input type="email" id="regEmail" class="form-control" required placeholder="jordan@example.org" />
+            </div>
+            <div class="form-group">
+              <label for="regPassword">Password</label>
+              <input type="password" id="regPassword" class="form-control" required minlength="6" placeholder="Min. 6 characters" />
+            </div>
+            <div class="form-group">
+              <label for="regPhone">Phone Number</label>
+              <input type="text" id="regPhone" class="form-control" placeholder="+1-555-0199" />
+            </div>
+            <div class="form-group">
+              <label for="regCity">City</label>
+              <input type="text" id="regCity" class="form-control" value="Boston" />
+            </div>
+            <div class="form-group" id="orgFieldWrap">
+              <label for="regOrg">Hospital / Organization</label>
+              <input type="text" id="regOrg" class="form-control" placeholder="Optional" />
+            </div>
+          </div>
+
+          <div id="donorOnlyFields" class="form-grid" style="margin-bottom:16px;padding:12px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);">
+            <div class="form-group">
+              <label for="regBloodGroup">Blood Group</label>
+              <select id="regBloodGroup" class="form-control">
+                {% for bg in blood_groups %}
+                <option value="{{ bg }}">{{ bg }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="regAge">Age (18-65)</label>
+              <input type="number" id="regAge" class="form-control" min="18" max="65" value="28" />
+            </div>
+            <div class="form-group full">
+              <label for="regWeight">Weight (kg, min 45)</label>
+              <input type="number" id="regWeight" class="form-control" min="45" step="0.5" value="68" />
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block btn-lg" id="regSubmitBtn">Create Account</button>
+        </form>
+
+        {% if app_mode == 'demo' %}
+        <div class="demo-accounts">
+          <div class="demo-accounts-title">Quick Demo Accounts (One-Click Fill)</div>
+          <div class="demo-btn-row">
+            <button type="button" class="demo-chip" onclick="fillDemo('admin@bloodbridge.org','Admin@123')">
+              Admin<small>Full Control</small>
+            </button>
+            <button type="button" class="demo-chip" onclick="fillDemo('donor@bloodbridge.org','Donor@123')">
+              Donor (O-)<small>Pledge &amp; Track</small>
+            </button>
+            <button type="button" class="demo-chip" onclick="fillDemo('recipient@bloodbridge.org','Recipient@123')">
+              Recipient<small>Hospital Req</small>
+            </button>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </main>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+  <script>
+    const INITIAL_TAB = {{ (initial_tab or 'login') | tojson }};
+    const nextUrl = new URLSearchParams(window.location.search).get("next") || "/dashboard";
+
+    function switchAuthTab(tab) {
+      const isLogin = tab === "login";
+      document.getElementById("loginForm").classList.toggle("hidden", !isLogin);
+      document.getElementById("registerForm").classList.toggle("hidden", isLogin);
+      document.getElementById("tabLoginBtn").classList.toggle("active", isLogin);
+      document.getElementById("tabRegisterBtn").classList.toggle("active", !isLogin);
+    }
+
+    function toggleDonorFields() {
+      const role = document.getElementById("regRole").value;
+      document.getElementById("donorOnlyFields").classList.toggle("hidden", role !== "donor");
+    }
+
+    function fillDemo(email, password) {
+      switchAuthTab("login");
+      document.getElementById("loginEmail").value = email;
+      document.getElementById("loginPassword").value = password;
+      BB.toast("Demo credentials filled. Click Sign In to continue.", "info");
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("loginSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "Signing in...";
+      try {
+        await BB.api("/api/auth/login", {
+          method: "POST",
+          body: {
+            email: document.getElementById("loginEmail").value,
+            password: document.getElementById("loginPassword").value,
+          },
+        });
+        window.location.href = nextUrl.startsWith("/") ? nextUrl : "/dashboard";
+      } catch (err) {
+        BB.toast(err.message, "error");
+        btn.disabled = false;
+        btn.textContent = "Sign In to BloodBridge";
+      }
+    });
+
+    document.getElementById("registerForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("regSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "Creating account...";
+      const role = document.getElementById("regRole").value;
+      try {
+        await BB.api("/api/auth/register", {
+          method: "POST",
+          body: {
+            role,
+            full_name: document.getElementById("regName").value,
+            email: document.getElementById("regEmail").value,
+            password: document.getElementById("regPassword").value,
+            phone: document.getElementById("regPhone").value,
+            city: document.getElementById("regCity").value,
+            organization: document.getElementById("regOrg").value,
+            blood_group: document.getElementById("regBloodGroup").value,
+            age: parseInt(document.getElementById("regAge").value, 10),
+            weight_kg: parseFloat(document.getElementById("regWeight").value),
+          },
+        });
+        window.location.href = "/dashboard";
+      } catch (err) {
+        BB.toast(err.message, "error");
+        btn.disabled = false;
+        btn.textContent = "Create Account";
+      }
+    });
+
+    switchAuthTab(INITIAL_TAB);
+    toggleDonorFields();
+  </script>
+</body>
+</html>

@@ -1,0 +1,306 @@
+{% extends "base.html" %}
+{% block title %}Blood Inventory{% endblock %}
+{% block topbar_title %}Blood Inventory Management{% endblock %}
+
+{% block topbar_actions %}
+  {% if current_user.role == 'admin' %}
+    <a href="/api/inventory/export" class="btn btn-secondary btn-sm">Export CSV</a>
+    <button type="button" class="btn btn-primary btn-sm" onclick="openInventoryModal()">+ Add Blood Lot</button>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Live Blood Stock &amp; Expiry Control</h2>
+    <p>Track blood lots by ABO/Rh group, component, partner center, and expiry date (FEFO ready).</p>
+  </div>
+</div>
+
+<!-- Stock Summary Matrix -->
+<div class="stock-grid" id="invStockMatrix" style="margin-bottom: 18px;"></div>
+
+<!-- Filter Bar -->
+<div class="filter-bar">
+  <input type="search" id="invSearch" class="form-control search-input" placeholder="Search unit ID, center, city, notes..." oninput="debounceLoad()" />
+  <select id="invGroup" class="form-control" onchange="loadInventory()">
+    <option value="">All Blood Groups</option>
+    {% for bg in blood_groups %}<option value="{{ bg }}">{{ bg }}</option>{% endfor %}
+  </select>
+  <select id="invComp" class="form-control" onchange="loadInventory()">
+    <option value="">All Components</option>
+    {% for c in components %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+  </select>
+  <select id="invStatus" class="form-control" onchange="loadInventory()">
+    <option value="">All Statuses</option>
+    <option value="available">Available</option>
+    <option value="reserved">Reserved</option>
+    <option value="dispatched">Dispatched</option>
+    <option value="expired">Expired</option>
+  </select>
+  <label class="checkbox-label">
+    <input type="checkbox" id="invExpiring" onchange="loadInventory()" />
+    Expiring &le; {{ expiry_warning_days }}d
+  </label>
+  <button type="button" class="btn btn-ghost btn-sm" onclick="resetFilters()">Reset</button>
+</div>
+
+<!-- Inventory Table -->
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h3>Inventory Lots</h3>
+      <p id="invCountLabel">Loading inventory...</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Unit ID</th>
+          <th>Group</th>
+          <th>Component</th>
+          <th>Qty / Vol</th>
+          <th>Blood Bank / City</th>
+          <th>Collected</th>
+          <th>Expiry</th>
+          <th>Status</th>
+          {% if current_user.role == 'admin' %}<th>Actions</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody id="invTableBody">
+        <tr><td colspan="9" class="empty-state">Loading blood inventory...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if current_user.role == 'admin' %}
+<!-- Add / Edit Lot Modal -->
+<div class="modal-backdrop" id="invModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="invModalTitle">Add Blood Inventory Lot</h3>
+      <button type="button" class="modal-close" onclick="BB.closeModal('invModal')">&times;</button>
+    </div>
+    <form id="invForm">
+      <div class="modal-body">
+        <input type="hidden" id="invEditId" />
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="fBloodGroup">Blood Group *</label>
+            <select id="fBloodGroup" class="form-control" required>
+              {% for bg in blood_groups %}<option value="{{ bg }}">{{ bg }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="fComponent">Component *</label>
+            <select id="fComponent" class="form-control" required>
+              {% for c in components %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="fQty">Quantity (Units) *</label>
+            <input type="number" id="fQty" class="form-control" min="0" max="500" value="4" required />
+          </div>
+          <div class="form-group">
+            <label for="fVol">Volume per Unit (mL) *</label>
+            <input type="number" id="fVol" class="form-control" min="50" max="1000" value="350" required />
+          </div>
+          <div class="form-group">
+            <label for="fCenter">Blood Bank / Center *</label>
+            <input type="text" id="fCenter" class="form-control" required placeholder="Metro Central Blood Bank" />
+          </div>
+          <div class="form-group">
+            <label for="fCity">City *</label>
+            <input type="text" id="fCity" class="form-control" required value="Boston" />
+          </div>
+          <div class="form-group">
+            <label for="fCollected">Collected Date *</label>
+            <input type="date" id="fCollected" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label for="fExpiry">Expiry Date (auto if blank)</label>
+            <input type="date" id="fExpiry" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label for="fStatus">Status</label>
+            <select id="fStatus" class="form-control">
+              <option value="available">Available</option>
+              <option value="reserved">Reserved</option>
+              <option value="dispatched">Dispatched</option>
+              <option value="expired">Expired</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="fDonorId">Donor ID (optional)</label>
+            <input type="text" id="fDonorId" class="form-control" placeholder="DNR-1001" />
+          </div>
+          <div class="form-group full">
+            <label for="fNotes">Storage / Handling Notes</label>
+            <textarea id="fNotes" class="form-control" placeholder="Cold-chain vault location or screening notes"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="BB.closeModal('invModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="invSaveBtn">Save Inventory Lot</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const IS_ADMIN = window.BB_USER && window.BB_USER.role === "admin";
+  let cachedItems = [];
+  let searchTimer = null;
+
+  function debounceLoad() {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadInventory, 220);
+  }
+
+  function resetFilters() {
+    document.getElementById("invSearch").value = "";
+    document.getElementById("invGroup").value = "";
+    document.getElementById("invComp").value = "";
+    document.getElementById("invStatus").value = "";
+    document.getElementById("invExpiring").checked = false;
+    loadInventory();
+  }
+
+  async function loadInventory() {
+    const params = new URLSearchParams();
+    const q = document.getElementById("invSearch").value.trim();
+    const bg = document.getElementById("invGroup").value;
+    const comp = document.getElementById("invComp").value;
+    const st = document.getElementById("invStatus").value;
+    const exp = document.getElementById("invExpiring").checked;
+    if (q) params.set("q", q);
+    if (bg) params.set("blood_group", bg);
+    if (comp) params.set("component", comp);
+    if (st) params.set("status", st);
+    if (exp) params.set("expiring_soon", "1");
+
+    try {
+      const data = await BB.api(`/api/inventory?${params.toString()}`);
+      cachedItems = data.items || [];
+      BB.renderStockMatrix("invStockMatrix", data.stock_matrix);
+      document.getElementById("invCountLabel").textContent = `${data.count} inventory lot(s) matching current filters`;
+
+      const tbody = document.getElementById("invTableBody");
+      if (!cachedItems.length) {
+        tbody.innerHTML = `<tr><td colspan="${IS_ADMIN ? 9 : 8}" class="empty-state"><strong>No inventory lots found</strong>Try clearing filters or adding a new lot.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = cachedItems.map(item => {
+        const expBadge = item.is_expired
+          ? `<span class="badge badge-red">Expired</span>`
+          : item.is_expiring_soon
+          ? `<span class="badge badge-amber">${item.days_to_expiry}d left</span>`
+          : `<small style="color:var(--text-muted);">${item.days_to_expiry ?? "—"}d left</small>`;
+        return `
+          <tr>
+            <td><span class="mono-id">${BB.esc(item.unit_id)}</span></td>
+            <td>${BB.bloodChip(item.blood_group)}</td>
+            <td><strong>${BB.esc(item.component)}</strong></td>
+            <td class="tabular"><strong>${item.quantity}</strong> u<br><small style="color:var(--text-muted);">${item.volume_ml} mL/u</small></td>
+            <td>${BB.esc(item.center_name)}<br><small style="color:var(--text-muted);">${BB.esc(item.city)}</small></td>
+            <td>${BB.formatDate(item.collected_date)}</td>
+            <td>${BB.formatDate(item.expiry_date)}<br>${expBadge}</td>
+            <td>${BB.statusBadge(item.effective_status)}</td>
+            ${IS_ADMIN ? `
+              <td>
+                <div class="row-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="editInventory('${BB.esc(item.unit_id)}')">Edit</button>
+                  <button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteInventory('${BB.esc(item.unit_id)}')">Delete</button>
+                </div>
+              </td>` : ""}
+          </tr>`;
+      }).join("");
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  function openInventoryModal() {
+    if (!IS_ADMIN) return;
+    document.getElementById("invModalTitle").textContent = "Add Blood Inventory Lot";
+    document.getElementById("invEditId").value = "";
+    document.getElementById("invForm").reset();
+    document.getElementById("fCollected").value = new Date().toISOString().slice(0, 10);
+    document.getElementById("fQty").value = 4;
+    document.getElementById("fVol").value = 350;
+    document.getElementById("fCity").value = "Boston";
+    document.getElementById("fStatus").value = "available";
+    BB.openModal("invModal");
+  }
+
+  function editInventory(unitId) {
+    const item = cachedItems.find(x => x.unit_id === unitId);
+    if (!item) return;
+    document.getElementById("invModalTitle").textContent = `Edit Lot ${unitId}`;
+    document.getElementById("invEditId").value = unitId;
+    document.getElementById("fBloodGroup").value = item.blood_group;
+    document.getElementById("fComponent").value = item.component;
+    document.getElementById("fQty").value = item.quantity;
+    document.getElementById("fVol").value = item.volume_ml;
+    document.getElementById("fCenter").value = item.center_name;
+    document.getElementById("fCity").value = item.city;
+    document.getElementById("fCollected").value = item.collected_date || "";
+    document.getElementById("fExpiry").value = item.expiry_date || "";
+    document.getElementById("fStatus").value = item.status || "available";
+    document.getElementById("fDonorId").value = item.donor_id || "";
+    document.getElementById("fNotes").value = item.notes || "";
+    BB.openModal("invModal");
+  }
+
+  async function deleteInventory(unitId) {
+    if (!confirm(`Delete inventory lot ${unitId}? This action cannot be undone.`)) return;
+    try {
+      const res = await BB.api(`/api/inventory/${encodeURIComponent(unitId)}`, { method: "DELETE" });
+      BB.toast(res.message, "success");
+      loadInventory();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  const invForm = document.getElementById("invForm");
+  if (invForm) {
+    invForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const editId = document.getElementById("invEditId").value;
+      const payload = {
+        blood_group: document.getElementById("fBloodGroup").value,
+        component: document.getElementById("fComponent").value,
+        quantity: parseInt(document.getElementById("fQty").value, 10),
+        volume_ml: parseInt(document.getElementById("fVol").value, 10),
+        center_name: document.getElementById("fCenter").value,
+        city: document.getElementById("fCity").value,
+        collected_date: document.getElementById("fCollected").value,
+        expiry_date: document.getElementById("fExpiry").value,
+        status: document.getElementById("fStatus").value,
+        donor_id: document.getElementById("fDonorId").value,
+        notes: document.getElementById("fNotes").value,
+      };
+      try {
+        const res = editId
+          ? await BB.api(`/api/inventory/${encodeURIComponent(editId)}`, { method: "PUT", body: payload })
+          : await BB.api("/api/inventory", { method: "POST", body: payload });
+        BB.toast(res.message, "success");
+        BB.closeModal("invModal");
+        loadInventory();
+      } catch (err) {
+        BB.toast(err.message, "error");
+      }
+    });
+  }
+
+  loadInventory();
+</script>
+{% endblock %}

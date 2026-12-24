@@ -1,0 +1,43 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BloodBridgeDynamoDBLeastPrivilege",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Scan",
+        "dynamodb:Query",
+        "dynamodb:BatchWriteItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_users",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_users/index/*",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_donors",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_donors/index/*",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_inventory",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_inventory/index/*",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_requests",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_requests/index/*",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_donations",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_notifications",
+        "arn:aws:dynamodb:<AWS_REGION>:<ACCOUNT_ID>:table/bloodbridge_centers"
+      ]
+    },
+    {
+      "Sid": "BloodBridgeSNSPublish",
+      "Effect": "Allow",
+      "Action": [
+        "sns:Publish",
+        "sns:GetTopicAttributes"
+      ],
+      "Resource": [
+        "arn:aws:sns:<AWS_REGION>:<ACCOUNT_ID>:bloodbridge-alerts"
+      ]
+    }
+  ]
+}

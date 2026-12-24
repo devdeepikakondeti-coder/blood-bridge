@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BloodBridge — Emergency Blood Bank &amp; Donor Coordination</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/logo.svg') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <header class="public-nav">
+    <div class="public-nav-inner">
+      <a href="{{ url_for('index_page') }}" class="brand">
+        <img src="{{ url_for('static', filename='images/logo.svg') }}" alt="BloodBridge Logo" />
+        <span>Blood<span class="accent">Bridge</span></span>
+      </a>
+      <nav class="public-links">
+        <a href="#availability">Live Stock</a>
+        <a href="#appeals">Urgent Appeals</a>
+        <a href="#how-it-works">How It Works</a>
+        <a href="#centers">Partner Centers</a>
+      </nav>
+      <div class="nav-actions">
+        <span class="mode-pill {{ app_mode }}">
+          <span class="dot"></span>
+          {% if app_mode == 'aws' %}AWS Cloud{% else %}Local Demo{% endif %}
+        </span>
+        {% if current_user %}
+          <a href="{{ url_for('dashboard_page') }}" class="btn btn-primary btn-sm">Open Dashboard</a>
+        {% else %}
+          <a href="{{ url_for('login_page') }}" class="btn btn-secondary btn-sm">Sign In</a>
+          <a href="{{ url_for('register_page') }}" class="btn btn-primary btn-sm">Join as Donor</a>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-inner">
+      <div>
+        <div class="hero-eyebrow">Real-time Hospital &amp; Donor Network</div>
+        <h1>Connecting Blood Donors &amp; Hospitals <span>When Every Minute Counts</span></h1>
+        <p class="lead">
+          BloodBridge centralizes blood inventory tracking, ABO/Rh compatibility matching,
+          emergency request triage, and automated SNS alerts across blood banks, donors, and hospitals.
+        </p>
+        <div class="hero-ctas">
+          {% if current_user %}
+            <a href="{{ url_for('dashboard_page') }}" class="btn btn-primary btn-lg">Go to Command Center</a>
+            <a href="{{ url_for('requests_page') }}" class="btn btn-secondary btn-lg">View Emergency Requests</a>
+          {% else %}
+            <a href="{{ url_for('register_page') }}" class="btn btn-primary btn-lg">Become a Donor</a>
+            <a href="{{ url_for('login_page') }}" class="btn btn-secondary btn-lg">Hospital / Admin Login</a>
+          {% endif %}
+        </div>
+        <div class="hero-metrics">
+          <div class="hero-metric">
+            <strong id="kpiUnits">—</strong>
+            <span>Units Available</span>
+          </div>
+          <div class="hero-metric">
+            <strong id="kpiDonors">—</strong>
+            <span>Eligible Donors</span>
+          </div>
+          <div class="hero-metric">
+            <strong id="kpiCritical" style="color: var(--brand);">—</strong>
+            <span>Critical Appeals</span>
+          </div>
+          <div class="hero-metric">
+            <strong id="kpiFulfilled" style="color: var(--teal);">—</strong>
+            <span>Requests Fulfilled</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <img src="{{ url_for('static', filename='images/hero-bloodbridge.jpg') }}" alt="Modern BloodBridge hospital blood bank coordination center" />
+        <div class="hero-float-card">
+          <div>
+            <strong style="font-size: 13.5px; display: block;">Live Inventory &amp; Alert Engine</strong>
+            <span style="font-size: 12px; color: var(--text-muted);" id="heroFloatSub">Checking live regional availability...</span>
+          </div>
+          <span class="badge badge-teal" id="heroModeBadge">{{ 'AWS DynamoDB' if app_mode == 'aws' else 'Live Demo Feed' }}</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="availability">
+    <div class="section-head">
+      <div>
+        <h2>Live Blood Group Availability</h2>
+        <p>Current verified units ready for cross-match &amp; dispatch across partner centers.</p>
+      </div>
+      <a href="{{ url_for('inventory_page') if current_user else url_for('login_page') }}" class="btn btn-secondary btn-sm">
+        Manage Inventory &rarr;
+      </a>
+    </div>
+    <div class="stock-grid" id="publicStockGrid">
+      <div class="empty-state" style="grid-column: 1 / -1;">Loading live blood stock...</div>
+    </div>
+  </section>
+
+  <section class="section" id="appeals" style="padding-top: 12px;">
+    <div class="section-head">
+      <div>
+        <h2>Urgent Blood Appeals</h2>
+        <p>Open critical and urgent requests needing compatible units or donor pledges.</p>
+      </div>
+      <a href="{{ url_for('requests_page') if current_user else url_for('login_page') }}" class="btn btn-primary btn-sm">
+        Respond to Appeals
+      </a>
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Request ID</th>
+              <th>Blood Group</th>
+              <th>Component</th>
+              <th>Hospital &amp; City</th>
+              <th>Units</th>
+              <th>Urgency</th>
+              <th>Required By</th>
+              <th>Pledges</th>
+            </tr>
+          </thead>
+          <tbody id="publicAppealsBody">
+            <tr><td colspan="8" class="empty-state">Loading urgent appeals...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="how-it-works" style="padding-top: 12px;">
+    <div class="section-head">
+      <div>
+        <h2>Built for Three Connected Roles</h2>
+        <p>Role-based workflows secured with hashed credentials and least-privilege AWS IAM policies.</p>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="feature-card">
+        <div class="kpi-icon red">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </div>
+        <h3>Blood Bank Administrators</h3>
+        <p>Manage inventory lots, monitor low-stock &amp; expiry warnings, record donations, match compatible FEFO units, and dispatch SNS alerts.</p>
+      </div>
+      <div class="feature-card">
+        <div class="kpi-icon teal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+        </div>
+        <h3>Blood Donors</h3>
+        <p>Track 56-day donation cooldown eligibility, view urgent compatible requests, pledge to donate in one click, and view lifetime impact.</p>
+      </div>
+      <div class="feature-card">
+        <div class="kpi-icon blue">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 11h6M12 8v6"/></svg>
+        </div>
+        <h3>Hospitals &amp; Recipients</h3>
+        <p>Submit emergency blood requests with urgency levels, check live compatible stock availability, and track reservation &amp; dispatch status.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="centers" style="padding-top: 12px;">
+    <div class="section-head">
+      <div>
+        <h2>Partner Blood Banks &amp; Hospitals</h2>
+        <p>24/7 emergency coordination hubs connected to the BloodBridge network.</p>
+      </div>
+    </div>
+    <div class="grid-2" id="publicCentersGrid"></div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <div><strong>BloodBridge</strong> &mdash; Flask &bull; Boto3 &bull; Amazon DynamoDB &bull; Amazon SNS &bull; Amazon EC2 &bull; AWS IAM</div>
+      <div>Region: <strong>{{ aws_region }}</strong> &bull; Mode: <strong>{{ 'AWS Production' if app_mode == 'aws' else 'Local Demo Mode' }}</strong></div>
+    </div>
+  </footer>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+  <script>
+    (async () => {
+      try {
+        const data = await BB.api("/api/public/summary");
+        document.getElementById("kpiUnits").textContent = data.kpis.total_available_units;
+        document.getElementById("kpiDonors").textContent = data.kpis.eligible_donors;
+        document.getElementById("kpiCritical").textContent = data.kpis.critical_open_requests;
+        document.getElementById("kpiFulfilled").textContent = data.kpis.fulfilled_requests;
+        document.getElementById("heroFloatSub").textContent =
+          `${data.kpis.total_available_units} units ready across ${data.kpis.partner_centers} partner centers (${data.kpis.low_stock_groups} low-stock groups).`;
+
+        BB.renderStockMatrix("publicStockGrid", data.stock_matrix);
+
+        const appealsBody = document.getElementById("publicAppealsBody");
+        if (!data.urgent_appeals.length) {
+          appealsBody.innerHTML = `<tr><td colspan="8" class="empty-state"><strong>No urgent open appeals</strong>All critical blood requests are currently covered.</td></tr>`;
+        } else {
+          appealsBody.innerHTML = data.urgent_appeals.map(r => `
+            <tr>
+              <td><span class="mono-id">${BB.esc(r.request_id)}</span></td>
+              <td>${BB.bloodChip(r.blood_group)}</td>
+              <td>${BB.esc(r.component)}</td>
+              <td><strong>${BB.esc(r.hospital_name)}</strong><br><small style="color:var(--text-muted)">${BB.esc(r.city)}</small></td>
+              <td class="tabular"><strong>${r.units_needed}</strong> unit(s)</td>
+              <td>${BB.urgencyBadge(r.urgency)}</td>
+              <td>${BB.formatDate(r.required_by)}</td>
+              <td class="tabular">${r.pledge_count} donor(s)</td>
+            </tr>`).join("");
+        }
+
+        const centersGrid = document.getElementById("publicCentersGrid");
+        centersGrid.innerHTML = data.centers.map(c => `
+          <div class="feature-card">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+              <div>
+                <h3 style="margin:0 0 2px;">${BB.esc(c.name)}</h3>
+                <span class="badge badge-slate">${BB.esc(c.type)}</span>
+              </div>
+              <span class="badge badge-teal">${BB.esc(c.city)}</span>
+            </div>
+            <p style="margin-top:10px;">${BB.esc(c.address)}</p>
+            <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;font-size:12.5px;color:var(--text-secondary);">
+              <span>Hotline: <strong>${BB.esc(c.emergency_hotline || c.phone)}</strong></span>
+              <span>Hours: <strong>${BB.esc(c.hours)}</strong></span>
+            </div>
+          </div>`).join("");
+      } catch (err) {
+        BB.toast("Could not load live summary: " + err.message, "error");
+      }
+    })();
+  </script>
+</body>
+</html>

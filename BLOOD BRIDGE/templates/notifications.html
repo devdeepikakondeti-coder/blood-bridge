@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}SNS Alerts Log{% endblock %}
+{% block topbar_title %}Amazon SNS Notifications &amp; Broadcasts{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>Emergency Alerts &amp; SNS Audit Stream</h2>
+    <p>Every emergency request, donor pledge, donation receipt, low-stock warning, and broadcast alert.</p>
+  </div>
+</div>
+
+<div class="banner {{ 'banner-teal' if app_mode == 'aws' and sns_configured else 'banner-amber' }}">
+  <div>
+    {% if app_mode == 'aws' and sns_configured %}
+      <strong>Amazon SNS Connected:</strong> Alerts are actively published to your configured SNS topic in <strong>{{ aws_region }}</strong> via EC2 IAM Role.
+    {% else %}
+      <strong>Local SNS Simulation Active:</strong> Running without a live AWS SNS topic ARN. Notifications are generated, logged, and persisted locally inside <code>instance/demo_data.json</code> so every workflow can be tested end-to-end.
+    {% endif %}
+  </div>
+</div>
+
+<div class="{% if current_user.role == 'admin' %}grid-asym{% endif %}">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>Notification Audit Log</h3>
+        <p id="ntfCountLabel">Loading alerts...</p>
+      </div>
+      <select id="ntfFilter" class="form-control" style="width:auto;min-width:190px;padding:7px 10px;" onchange="loadNotifications()">
+        <option value="">All Event Types</option>
+        <option value="EMERGENCY_REQUEST_CREATED">Emergency Requests</option>
+        <option value="DONOR_PLEDGE_RECEIVED">Donor Pledges</option>
+        <option value="REQUEST_STATUS_UPDATED">Status Updates</option>
+        <option value="DONATION_RECORDED">Donation Receipts</option>
+        <option value="LOW_STOCK_ALERT">Low Stock Warnings</option>
+        <option value="BROADCAST_ALERT">Broadcast Alerts</option>
+        <option value="DONOR_REGISTERED">Donor Welcome</option>
+      </select>
+    </div>
+    <div id="ntfList">
+      <div class="empty-state">Loading notifications...</div>
+    </div>
+  </div>
+
+  {% if current_user.role == 'admin' %}
+  <div class="card" style="align-self:start;">
+    <div class="card-header">
+      <div>
+        <h3>Send Broadcast Alert</h3>
+        <p>Publish an emergency blood drive or shortage notice</p>
+      </div>
+    </div>
+    <form id="broadcastForm" class="card-body">
+      <div class="form-group" style="margin-bottom:12px;">
+        <label for="bcSubject">Alert Subject *</label>
+        <input type="text" id="bcSubject" class="form-control" required maxlength="100" placeholder="Urgent O- Blood Drive This Weekend" />
+      </div>
+      <div class="form-grid" style="margin-bottom:12px;">
+        <div class="form-group">
+          <label for="bcGroup">Blood Group (optional)</label>
+          <select id="bcGroup" class="form-control">
+            <option value="">All Groups</option>
+            {% for bg in blood_groups %}<option value="{{ bg }}">{{ bg }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="bcRole">Target Audience</label>
+          <select id="bcRole" class="form-control">
+            <option value="all">All Users</option>
+            <option value="donor">Donors Only</option>
+            <option value="recipient">Hospitals / Recipients</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group" style="margin-bottom:16px;">
+        <label for="bcMessage">Message Body *</label>
+        <textarea id="bcMessage" class="form-control" required placeholder="Share blood bank location, hours, and urgent blood requirement details..."></textarea>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block" id="bcBtn">Publish SNS Alert</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function loadNotifications() {
+    const evt = document.getElementById("ntfFilter").value;
+    const url = evt ? `/api/notifications?event_type=${encodeURIComponent(evt)}` : "/api/notifications";
+    try {
+      const data = await BB.api(url);
+      document.getElementById("ntfCountLabel").textContent = `${data.count} notification event(s)`;
+      const list = document.getElementById("ntfList");
+      if (!data.items.length) {
+        list.innerHTML = `<div class="empty-state"><strong>No notifications found</strong>Trigger an action or adjust the event filter.</div>`;
+        return;
+      }
+      list.innerHTML = data.items.map(n => `
+        <div class="notif-item">
+          <div style="flex-shrink:0;">
+            ${n.blood_group ? BB.bloodChip(n.blood_group) : `<span class="badge badge-slate">ALL</span>`}
+          </div>
+          <div class="notif-content">
+            <p class="notif-title">${BB.esc(n.subject)}</p>
+            <p class="notif-msg">${BB.esc(n.message)}</p>
+            <div class="notif-meta">
+              <span class="badge badge-blue">${BB.esc((n.event_type || "").replace(/_/g, " "))}</span>
+              ${BB.statusBadge(n.delivery_status)}
+              <span class="mono-id">${BB.esc(n.sns_message_id || n.notification_id)}</span>
+              <span>${BB.formatDateTime(n.created_at)}</span>
+            </div>
+          </div>
+        </div>`).join("");
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  const bf = document.getElementById("broadcastForm");
+  if (bf) {
+    bf.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("bcBtn");
+      btn.disabled = true;
+      btn.textContent = "Publishing...";
+      try {
+        const res = await BB.api("/api/notifications/broadcast", {
+          method: "POST",
+          body: {
+            subject: document.getElementById("bcSubject").value,
+            blood_group: document.getElementById("bcGroup").value,
+            target_role: document.getElementById("bcRole").value,
+            message: document.getElementById("bcMessage").value,
+          },
+        });
+        BB.toast(res.message, "success");
+        bf.reset();
+        loadNotifications();
+      } catch (err) {
+        BB.toast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Publish SNS Alert";
+      }
+    });
+  }
+
+  loadNotifications();
+</script>
+{% endblock %}

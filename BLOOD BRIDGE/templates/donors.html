@@ -1,0 +1,484 @@
+{% extends "base.html" %}
+{% block title %}Donors{% endblock %}
+{% block topbar_title %}
+  {% if current_user.role == 'donor' %}My Donor Profile &amp; History{% elif current_user.role == 'recipient' %}Eligible Donor Availability{% else %}Donor Registry &amp; Donations{% endif %}
+{% endblock %}
+
+{% block topbar_actions %}
+  {% if current_user.role == 'admin' %}
+    <button type="button" class="btn btn-primary btn-sm" onclick="openDonorModal()">+ Register Donor</button>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h2>
+      {% if current_user.role == 'donor' %}My Donor Eligibility &amp; Impact{% elif current_user.role == 'recipient' %}Anonymized Eligible Donors{% else %}Registered Blood Donors{% endif %}
+    </h2>
+    <p>
+      {% if current_user.role == 'recipient' %}
+        Donor PII is protected. Counts below show eligible donors ready for emergency mobilization.
+      {% else %}
+        Automatic {{ cooldown_days }}-day cooldown tracking and instant inventory intake when donations are recorded.
+      {% endif %}
+    </p>
+  </div>
+</div>
+
+<!-- Recipient Privacy-Preserving View -->
+<div id="recipientDonorSummary" class="hidden">
+  <div class="stock-grid" id="recipientDonorGrid"></div>
+</div>
+
+<!-- Donor Self View -->
+<div id="donorSelfView" class="hidden">
+  <div class="grid-asym">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3>Personal Profile &amp; Availability</h3>
+          <p>Update your phone, city, or readiness for emergency blood alerts</p>
+        </div>
+        <span id="selfEligBadge"></span>
+      </div>
+      <form id="selfProfileForm" class="card-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Donor ID</label>
+            <input type="text" id="spId" class="form-control" disabled />
+          </div>
+          <div class="form-group">
+            <label>Blood Group</label>
+            <input type="text" id="spBg" class="form-control" disabled />
+          </div>
+          <div class="form-group">
+            <label for="spName">Full Name</label>
+            <input type="text" id="spName" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label for="spPhone">Phone</label>
+            <input type="text" id="spPhone" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label for="spCity">City</label>
+            <input type="text" id="spCity" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label for="spWeight">Weight (kg)</label>
+            <input type="number" id="spWeight" class="form-control" min="45" step="0.5" />
+          </div>
+          <div class="form-group full">
+            <label for="spStatus">Availability Status</label>
+            <select id="spStatus" class="form-control">
+              <option value="available">Available for Emergency Calls</option>
+              <option value="cooldown">In Post-Donation Cooldown</option>
+              <option value="unavailable">Temporarily Unavailable</option>
+            </select>
+          </div>
+          <div class="form-group full">
+            <label for="spAddress">Address</label>
+            <input type="text" id="spAddress" class="form-control" />
+          </div>
+        </div>
+        <div style="margin-top:16px;display:flex;justify-content:flex-end;">
+          <button type="submit" class="btn btn-primary">Save Profile Changes</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3>Donation History</h3>
+          <p id="selfDonationSummary">Loading history...</p>
+        </div>
+      </div>
+      <div id="selfDonationsList" class="card-body"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Admin Full Registry View -->
+<div id="adminDonorsView" class="hidden">
+  <div class="filter-bar">
+    <input type="search" id="dnSearch" class="form-control search-input" placeholder="Search donor name, ID, email, city..." oninput="debounceDonors()" />
+    <select id="dnGroup" class="form-control" onchange="loadDonors()">
+      <option value="">All Blood Groups</option>
+      {% for bg in blood_groups %}<option value="{{ bg }}">{{ bg }}</option>{% endfor %}
+    </select>
+    <select id="dnStatus" class="form-control" onchange="loadDonors()">
+      <option value="">All Availability</option>
+      <option value="available">Available</option>
+      <option value="cooldown">Cooldown</option>
+      <option value="unavailable">Unavailable</option>
+    </select>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>Registered Donors</h3>
+        <p id="dnCountLabel">Loading donors...</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Donor ID</th>
+            <th>Donor</th>
+            <th>Group</th>
+            <th>Age / Wt</th>
+            <th>Last Donation</th>
+            <th>Next Eligible</th>
+            <th>Total</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="dnTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Admin Add/Edit Donor Modal -->
+<div class="modal-backdrop" id="donorModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="donorModalTitle">Register Blood Donor</h3>
+      <button type="button" class="modal-close" onclick="BB.closeModal('donorModal')">&times;</button>
+    </div>
+    <form id="donorForm">
+      <div class="modal-body">
+        <input type="hidden" id="dnEditId" />
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="dfName">Full Name *</label>
+            <input type="text" id="dfName" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label for="dfEmail">Email *</label>
+            <input type="email" id="dfEmail" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label for="dfPhone">Phone</label>
+            <input type="text" id="dfPhone" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label for="dfBg">Blood Group *</label>
+            <select id="dfBg" class="form-control" required>
+              {% for bg in blood_groups %}<option value="{{ bg }}">{{ bg }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="dfAge">Age (18-65) *</label>
+            <input type="number" id="dfAge" class="form-control" min="18" max="65" value="29" required />
+          </div>
+          <div class="form-group">
+            <label for="dfWeight">Weight (kg) *</label>
+            <input type="number" id="dfWeight" class="form-control" min="45" step="0.5" value="68" required />
+          </div>
+          <div class="form-group">
+            <label for="dfCity">City *</label>
+            <input type="text" id="dfCity" class="form-control" value="Boston" required />
+          </div>
+          <div class="form-group">
+            <label for="dfStatus">Availability</label>
+            <select id="dfStatus" class="form-control">
+              <option value="available">Available</option>
+              <option value="cooldown">Cooldown</option>
+              <option value="unavailable">Unavailable</option>
+            </select>
+          </div>
+          <div class="form-group full">
+            <label for="dfNotes">Medical / Screening Notes</label>
+            <textarea id="dfNotes" class="form-control"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="BB.closeModal('donorModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Donor</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Admin Record Donation Modal -->
+<div class="modal-backdrop" id="donationModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Record Donation &amp; Add to Inventory</h3>
+      <button type="button" class="modal-close" onclick="BB.closeModal('donationModal')">&times;</button>
+    </div>
+    <form id="donationForm">
+      <div class="modal-body">
+        <input type="hidden" id="recDonorId" />
+        <div class="banner banner-teal" id="recDonorBanner" style="margin-bottom:14px;"></div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="recComponent">Component Collected *</label>
+            <select id="recComponent" class="form-control" required>
+              {% for c in components %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="recUnits">Units Collected *</label>
+            <input type="number" id="recUnits" class="form-control" min="1" max="4" value="1" required />
+          </div>
+          <div class="form-group">
+            <label for="recVol">Volume (mL)</label>
+            <input type="number" id="recVol" class="form-control" min="100" max="600" value="450" />
+          </div>
+          <div class="form-group">
+            <label for="recDate">Donation Date *</label>
+            <input type="date" id="recDate" class="form-control" required />
+          </div>
+          <div class="form-group full">
+            <label for="recCenter">Collection Center *</label>
+            <input type="text" id="recCenter" class="form-control" value="Metro Central Blood Bank" required />
+          </div>
+          <div class="form-group full">
+            <label for="recNotes">Screening Notes</label>
+            <textarea id="recNotes" class="form-control" placeholder="Hemoglobin level, vitals, adverse reaction check"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="BB.closeModal('donationModal')">Cancel</button>
+        <button type="submit" class="btn btn-teal">Log Donation &amp; Stock Lot</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const ROLE = window.BB_USER ? window.BB_USER.role : "";
+  let cachedDonors = [];
+  let dnTimer = null;
+
+  function debounceDonors() {
+    clearTimeout(dnTimer);
+    dnTimer = setTimeout(loadDonors, 220);
+  }
+
+  async function loadDonors() {
+    try {
+      if (ROLE === "recipient") {
+        document.getElementById("recipientDonorSummary").classList.remove("hidden");
+        const data = await BB.api("/api/donors");
+        const map = data.eligible_by_group || {};
+        document.getElementById("recipientDonorGrid").innerHTML = window.BB_BLOOD_GROUPS.map(bg => `
+          <div class="stock-tile">
+            <div class="stock-tile-head">
+              <span class="stock-group-name">${BB.esc(bg)}</span>
+              <span class="badge ${map[bg] > 0 ? 'badge-teal' : 'badge-slate'}">${map[bg] > 0 ? 'Available' : 'None Ready'}</span>
+            </div>
+            <div class="stock-count">${map[bg] || 0} <span>eligible donor(s)</span></div>
+          </div>`).join("");
+        return;
+      }
+
+      if (ROLE === "donor") {
+        document.getElementById("donorSelfView").classList.remove("hidden");
+        const data = await BB.api("/api/donors");
+        const dp = (data.items || [])[0];
+        if (!dp) return;
+        document.getElementById("spId").value = dp.donor_id;
+        document.getElementById("spBg").value = dp.blood_group;
+        document.getElementById("spName").value = dp.full_name;
+        document.getElementById("spPhone").value = dp.phone || "";
+        document.getElementById("spCity").value = dp.city || "";
+        document.getElementById("spWeight").value = dp.weight_kg || 65;
+        document.getElementById("spStatus").value = dp.availability_status || "available";
+        document.getElementById("spAddress").value = dp.address || "";
+        document.getElementById("selfEligBadge").innerHTML = dp.is_eligible_by_date
+          ? `<span class="badge badge-teal">Eligible Today</span>`
+          : `<span class="badge badge-amber">Cooldown: ${dp.days_until_eligible}d left</span>`;
+
+        const hist = await BB.api(`/api/donors/${encodeURIComponent(dp.donor_id)}/donations`);
+        document.getElementById("selfDonationSummary").textContent = `${dp.total_donations} lifetime donation(s)`;
+        const listEl = document.getElementById("selfDonationsList");
+        if (!hist.items.length) {
+          listEl.innerHTML = `<div class="empty-state"><strong>No donations logged yet</strong>Your completed donations will appear here.</div>`;
+        } else {
+          listEl.innerHTML = hist.items.map(h => `
+            <div style="padding:12px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:10px;">
+              <div>
+                <strong>${BB.esc(h.component)}</strong> &bull; <span class="mono-id">${BB.esc(h.donation_id)}</span>
+                <div style="font-size:12.5px;color:var(--text-muted);">${BB.esc(h.center_name)} &bull; ${h.units_collected} unit(s) (${h.volume_ml} mL)</div>
+              </div>
+              <div style="text-align:right;font-size:12.5px;font-weight:600;">${BB.formatDate(h.donation_date)}</div>
+            </div>`).join("");
+        }
+        return;
+      }
+
+      // Admin view
+      document.getElementById("adminDonorsView").classList.remove("hidden");
+      const params = new URLSearchParams();
+      const q = document.getElementById("dnSearch").value.trim();
+      const bg = document.getElementById("dnGroup").value;
+      const st = document.getElementById("dnStatus").value;
+      if (q) params.set("q", q);
+      if (bg) params.set("blood_group", bg);
+      if (st) params.set("status", st);
+      const data = await BB.api(`/api/donors?${params.toString()}`);
+      cachedDonors = data.items || [];
+      document.getElementById("dnCountLabel").textContent = `${data.count} registered donor(s)`;
+      const tbody = document.getElementById("dnTableBody");
+      if (!cachedDonors.length) {
+        tbody.innerHTML = `<tr><td colspan="9" class="empty-state"><strong>No donors match filters</strong>Register a new donor or reset filters.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = cachedDonors.map(d => `
+        <tr>
+          <td><span class="mono-id">${BB.esc(d.donor_id)}</span></td>
+          <td><strong>${BB.esc(d.full_name)}</strong><br><small style="color:var(--text-muted);">${BB.esc(d.email)} &bull; ${BB.esc(d.city)}</small></td>
+          <td>${BB.bloodChip(d.blood_group)}</td>
+          <td class="tabular">${d.age}y / ${d.weight_kg}kg</td>
+          <td>${BB.formatDate(d.last_donation_date)}</td>
+          <td>${d.is_eligible_by_date ? `<span class="badge badge-teal">Now</span>` : `${BB.formatDate(d.eligible_next_date)}<br><small style="color:var(--text-muted);">${d.days_until_eligible}d left</small>`}</td>
+          <td class="tabular"><strong>${d.total_donations}</strong></td>
+          <td>${BB.statusBadge(d.availability_status)}</td>
+          <td>
+            <div class="row-actions">
+              <button type="button" class="btn btn-teal btn-sm" onclick="openDonationModal('${BB.esc(d.donor_id)}')">+ Donation</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="editDonor('${BB.esc(d.donor_id)}')">Edit</button>
+              <button type="button" class="btn btn-danger-outline btn-sm" onclick="deleteDonor('${BB.esc(d.donor_id)}')">Delete</button>
+            </div>
+          </td>
+        </tr>`).join("");
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  function openDonorModal() {
+    document.getElementById("donorModalTitle").textContent = "Register Blood Donor";
+    document.getElementById("dnEditId").value = "";
+    document.getElementById("donorForm").reset();
+    document.getElementById("dfAge").value = 29;
+    document.getElementById("dfWeight").value = 68;
+    document.getElementById("dfCity").value = "Boston";
+    BB.openModal("donorModal");
+  }
+
+  function editDonor(id) {
+    const d = cachedDonors.find(x => x.donor_id === id);
+    if (!d) return;
+    document.getElementById("donorModalTitle").textContent = `Edit Donor ${id}`;
+    document.getElementById("dnEditId").value = id;
+    document.getElementById("dfName").value = d.full_name;
+    document.getElementById("dfEmail").value = d.email;
+    document.getElementById("dfPhone").value = d.phone || "";
+    document.getElementById("dfBg").value = d.blood_group;
+    document.getElementById("dfAge").value = d.age;
+    document.getElementById("dfWeight").value = d.weight_kg;
+    document.getElementById("dfCity").value = d.city;
+    document.getElementById("dfStatus").value = d.availability_status;
+    document.getElementById("dfNotes").value = d.medical_notes || "";
+    BB.openModal("donorModal");
+  }
+
+  async function deleteDonor(id) {
+    if (!confirm(`Remove donor ${id} from registry?`)) return;
+    try {
+      const res = await BB.api(`/api/donors/${encodeURIComponent(id)}`, { method: "DELETE" });
+      BB.toast(res.message, "success");
+      loadDonors();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  }
+
+  function openDonationModal(donorId) {
+    const d = cachedDonors.find(x => x.donor_id === donorId);
+    if (!d) return;
+    document.getElementById("recDonorId").value = donorId;
+    document.getElementById("recDonorBanner").innerHTML =
+      `Recording donation for <strong>${BB.esc(d.full_name)}</strong> (${BB.esc(d.blood_group)}, ${BB.esc(d.donor_id)}). A new inventory lot will be created automatically and cooldown will reset.`;
+    document.getElementById("recDate").value = new Date().toISOString().slice(0, 10);
+    document.getElementById("recUnits").value = 1;
+    document.getElementById("recVol").value = 450;
+    BB.openModal("donationModal");
+  }
+
+  document.getElementById("donorForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("dnEditId").value;
+    const payload = {
+      full_name: document.getElementById("dfName").value,
+      email: document.getElementById("dfEmail").value,
+      phone: document.getElementById("dfPhone").value,
+      blood_group: document.getElementById("dfBg").value,
+      age: parseInt(document.getElementById("dfAge").value, 10),
+      weight_kg: parseFloat(document.getElementById("dfWeight").value),
+      city: document.getElementById("dfCity").value,
+      availability_status: document.getElementById("dfStatus").value,
+      medical_notes: document.getElementById("dfNotes").value,
+    };
+    try {
+      const res = id
+        ? await BB.api(`/api/donors/${encodeURIComponent(id)}`, { method: "PUT", body: payload })
+        : await BB.api("/api/donors", { method: "POST", body: payload });
+      BB.toast(res.message, "success");
+      BB.closeModal("donorModal");
+      loadDonors();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("donationForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("recDonorId").value;
+    try {
+      const res = await BB.api(`/api/donors/${encodeURIComponent(id)}/donations`, {
+        method: "POST",
+        body: {
+          component: document.getElementById("recComponent").value,
+          units_collected: parseInt(document.getElementById("recUnits").value, 10),
+          volume_ml: parseInt(document.getElementById("recVol").value, 10),
+          donation_date: document.getElementById("recDate").value,
+          center_name: document.getElementById("recCenter").value,
+          notes: document.getElementById("recNotes").value,
+        },
+      });
+      BB.toast(res.message, "success");
+      BB.closeModal("donationModal");
+      loadDonors();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("selfProfileForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("spId").value;
+    try {
+      const res = await BB.api(`/api/donors/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: {
+          full_name: document.getElementById("spName").value,
+          phone: document.getElementById("spPhone").value,
+          city: document.getElementById("spCity").value,
+          weight_kg: parseFloat(document.getElementById("spWeight").value),
+          availability_status: document.getElementById("spStatus").value,
+          address: document.getElementById("spAddress").value,
+        },
+      });
+      BB.toast(res.message, "success");
+      loadDonors();
+    } catch (err) {
+      BB.toast(err.message, "error");
+    }
+  });
+
+  loadDonors();
+</script>
+{% endblock %}
